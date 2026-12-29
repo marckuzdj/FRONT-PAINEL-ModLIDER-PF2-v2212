@@ -3909,11 +3909,48 @@ function renderizarPaginaVisorPainel(indice) {
     }
   }
 
-  // Renderiza o preview limpo (sem expor a pasta do Drive)
+  // Renderiza com <img> nativo (0ms overhead + zoom) para fotos e <iframe> para PDFs
   if (corpo) {
-    corpo.innerHTML = `<iframe src="${arq.previewUrl}" style="width: 100%; height: 100%; border: none; background: #2c2c2e;" allow="autoplay"></iframe>`;
+    const ehImagem = arq.isImage || (arq.mimeType || "").startsWith("image/") || /\.(jpg|jpeg|png|webp)$/i.test(arq.nome || "");
+
+    if (ehImagem && arq.imgDirectUrl) {
+      corpo.style.overflow = "auto";
+      corpo.style.display = "block";
+      corpo.style.textAlign = "center";
+      corpo.innerHTML = `
+        <img src="${arq.imgDirectUrl}"
+             data-zoomed="false"
+             onclick="alternarZoomFotoVisorPainel(this)"
+             onerror="this.onerror=null; this.parentElement.innerHTML='<iframe src=\\'${arq.previewUrl}\\' style=\\'width:100%;height:100%;border:none;\\'></iframe>';"
+             title="Clique na imagem para ampliar / reduzir zoom"
+             style="max-width: 100%; max-height: 100%; object-fit: contain; margin: auto; padding: 10px; cursor: zoom-in; transition: width 0.2s ease;">
+      `;
+    } else {
+      corpo.style.overflow = "hidden";
+      corpo.style.display = "flex";
+      corpo.innerHTML = `<iframe src="${arq.previewUrl}" style="width: 100%; height: 100%; border: none; background: #2c2c2e;" allow="autoplay"></iframe>`;
+    }
   }
 }
+
+function alternarZoomFotoVisorPainel(imgEl) {
+  if (!imgEl) return;
+  const zoomed = imgEl.getAttribute("data-zoomed") === "true";
+  if (!zoomed) {
+    imgEl.style.maxWidth = "none";
+    imgEl.style.maxHeight = "none";
+    imgEl.style.width = "175%";
+    imgEl.style.cursor = "zoom-out";
+    imgEl.setAttribute("data-zoomed", "true");
+  } else {
+    imgEl.style.maxWidth = "100%";
+    imgEl.style.maxHeight = "100%";
+    imgEl.style.width = "auto";
+    imgEl.style.cursor = "zoom-in";
+    imgEl.setAttribute("data-zoomed", "false");
+  }
+}
+
 
 function navegarPaginaVisorPainel(delta) {
   renderizarPaginaVisorPainel(VISOR_INDICE_ATUAL + delta);
