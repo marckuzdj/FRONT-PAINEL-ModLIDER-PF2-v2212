@@ -2003,18 +2003,16 @@ function executarExtracaoRelatorioBase(event) {
             // =========================================================================
             // 🎯 RESTAURAÇÃO FIEL DA FUNCIONALIDADE ANTIGA: HIPERLINK DO DRIVE ORIGINAL
             // =========================================================================
-            const tratarCelulaImagem = (urlLink) => {
-              if (!urlLink || urlLink.toString().trim() === "" || urlLink.toString().toUpperCase() === "N/A") return "N/A";
-              let strLink = urlLink.toString().trim();
-              
-              // Se a URL enviada pelo novo servidor for um link legítimo do Drive (Começando com HTTP),
-              // monta exatamente o formato e a folha de estilo clássica que funcionava antes!
-              if (strLink.toLowerCase().startsWith("http://") || strLink.toLowerCase().startsWith("https://")) {
-                return `<a href="${strLink}" target="_blank" style="color: #8A05BE; font-weight: bold; text-decoration: underline; font-size: 0.85rem;" title="Abrir canhoto digital em nova aba">Visualizar Link 🔗</a>`;
-              }
-              
-              return strLink;
-            };
+			const celulaRomaneioAtual = (linha.numRomaneio || linha.NUMROMANEIO || "N/A").toString().trim();
+			
+			const tratarCelulaImagem = (urlLink, tipoDocLabel = "Comprovantes") => {
+			  if (!urlLink || urlLink.toString().trim() === "" || urlLink.toString().toUpperCase() === "N/A") return "N/A";
+			  let strLink = urlLink.toString().trim();
+			  if (strLink.toLowerCase().startsWith("http://") || strLink.toLowerCase().startsWith("https://")) {
+			    return `<a href="javascript:void(0);" onclick="abrirVisorComprovantesPainel('${strLink}', '${celulaRomaneioAtual}', '${tipoDocLabel}', event)" style="color: #8A05BE; font-weight: bold; text-decoration: underline; font-size: 0.85rem; cursor: pointer;" title="Visualizar páginas em janela embutida">Visualizar Link 📄</a>`;
+			  }
+			  return strLink;
+			};
             // =========================================================================
 			const celulaRomaneioRaw = (linha.numRomaneio || linha.NUMROMANEIO || "N/A").toString().trim();
             const celulaStatusRaw = (linha.status || linha.STATUS || "PENDENTE").toString().trim().toUpperCase();
@@ -2057,10 +2055,10 @@ function executarExtracaoRelatorioBase(event) {
               <td>${linha.conferencia || linha.CONFERENCIA || "N/A"}</td>
               <td>${linha.obs || linha.OBS || "N/A"}</td>
               <td>${linha.endereco || linha.ENDERECO || "N/A"}</td>
-              <td>${tratarCelulaImagem(linha.assinatura || linha.ASSINATURA)}</td>
+              <td>${tratarCelulaImagem(linha.assinatura || linha.ASSINATURA, 'Romaneio Assinado')}</td>
               <td style="vertical-align: middle;">${linkOuTextoStatus}</td>
               <td>${linha.intercorrencias || linha.INTERCORRENCIAS || "N/A"}</td>
-              <td>${tratarCelulaImagem(linha.evidencias || linha.EVIDENCIAS)}</td>
+              <td>${tratarCelulaImagem(linha.evidencias || linha.EVIDENCIAS, 'Evidências')}</td>
               <td>${linha.dtImport || linha.DT_IMPORT || "N/A"}</td>
               <td style="font-weight: 600; color: #8A05BE;">${linha.dispatch || linha.DISPATCH || "N/A"}</td>
               <td style="font-weight: bold; text-align: center;">${ufCargaLinha}</td>
@@ -3785,7 +3783,149 @@ function abrirDashboardKpiDetalhado(statusAlvoBruto) {
 	  console.log(`[CSV EXPORT] Base de Backlog gerada com sucesso contendo ${linhasDoArquivo.length - 1} registros retroativos.`);
 	}
 
+	// =========================================================================
+// 📄 MOTOR DO VISUALIZADOR EMBUTIDO DE COMPROVANTES / PDFs (CARROSSEL)
+// =========================================================================
+let VISOR_ARQUIVOS_ATUAIS = [];
+let VISOR_INDICE_ATUAL = 0;
 
+function extrairIdETipoUrlDrive(url) {
+  if (!url) return null;
+  // Detecta subpasta: https://google.com<ID>
+  const matchFolder = url.match(/\/folders\/([a-zA-Z0-9_-]+)/);
+  if (matchFolder && matchFolder[1]) {
+    return { tipo: "FOLDER", id: matchFolder[1] };
+  }
+  // Detecta arquivo único legado: https://google.com<ID>/view ou ?id=<ID>
+  const matchFile = url.match(/\/d\/([a-zA-Z0-9_-]+)/) || url.match(/[?&]id=([a-zA-Z0-9_-]+)/);
+  if (matchFile && matchFile[1]) {
+    return { tipo: "FILE", id: matchFile[1] };
+  }
+  return null;
+}
+
+function abrirVisorComprovantesPainel(urlDrive, numRomaneio, tipoLabel, event) {
+  if (event) {
+    event.preventDefault();
+    event.stopPropagation();
+  }
+
+  const infoDrive = extrairIdETipoUrlDrive(urlDrive);
+  if (!infoDrive) {
+    window.open(urlDrive, "_blank"); // Fallback caso não seja URL padrão do Drive
+    return;
+  }
+
+  VISOR_ARQUIVOS_ATUAIS = [];
+  VISOR_INDICE_ATUAL = 0;
+
+  const modal = document.getElementById("modalVisorComprovantesPainel");
+  const titulo = document.getElementById("visorTituloRomaneio");
+  const subtitulo = document.getElementById("visorSubtituloArquivo");
+  const controles = document.getElementById("visorControlesNavegacao");
+  const barraAbas = document.getElementById("visorBarraMiniaturasAbas");
+  const corpo = document.getElementById("visorCorpoFrame");
+
+  if (titulo) titulo.innerText = `📄 ${tipoLabel} — Romaneio ${numRomaneio}`;
+  if (subtitulo) subtitulo.innerText = "Buscando páginas no servidor...";
+  if (controles) controles.style.display = "none";
+  if (barraAbas) { barraAbas.style.display = "none"; barraAbas.innerHTML = ""; }
+  if (corpo) corpo.innerHTML = '<div style="text-align:center; color:#fff;"><div class="kpi-loading-spinner" style="margin:0 auto 10px auto;"></div><p style="font-size:0.9rem;">Carregando documentos...</p></div>';
+  if (modal) modal.style.display = "flex";
+
+  const cbName = "cbVisorDrive_" + Date.now();
+  window[cbName] = function(res) {
+    delete window[cbName];
+    if (!res || !res.success || !Array.isArray(res.arquivos) || res.arquivos.length === 0) {
+      if (subtitulo) subtitulo.innerText = "Nenhum arquivo encontrado";
+      if (corpo) corpo.innerHTML = `<p style="color:#ff6b6b; font-weight:600; padding:20px;">⚠️ ${res && res.error ? res.error : "Nenhum comprovante localizado neste diretório."}</p>`;
+      return;
+    }
+
+    VISOR_ARQUIVOS_ATUAIS = res.arquivos;
+    renderizarPaginaVisorPainel(0);
+  };
+
+  const urlApi = `${ENDPOINT_REGIONAL_ATIVO}?action=listarArquivosPastaDrive&targetId=${encodeURIComponent(infoDrive.id)}&tipo=${encodeURIComponent(infoDrive.tipo)}&callback=${cbName}&_nocache=${Date.now()}`;
+  const script = document.createElement("script");
+  script.src = urlApi;
+  script.async = true;
+  script.onload = function() { if (script.parentNode) script.parentNode.removeChild(script); };
+  script.onerror = function() {
+    if (script.parentNode) script.parentNode.removeChild(script);
+    if (corpo) corpo.innerHTML = '<p style="color:#ff6b6b;">❌ Erro de rede ao carregar os documentos da UF.</p>';
+  };
+  document.body.appendChild(script);
+}
+
+function renderizarPaginaVisorPainel(indice) {
+  if (!VISOR_ARQUIVOS_ATUAIS || VISOR_ARQUIVOS_ATUAIS.length === 0) return;
+  if (indice < 0) indice = 0;
+  if (indice >= VISOR_ARQUIVOS_ATUAIS.length) indice = VISOR_ARQUIVOS_ATUAIS.length - 1;
+
+  VISOR_INDICE_ATUAL = indice;
+  const arq = VISOR_ARQUIVOS_ATUAIS[indice];
+  const total = VISOR_ARQUIVOS_ATUAIS.length;
+
+  const subtitulo = document.getElementById("visorSubtituloArquivo");
+  const controles = document.getElementById("visorControlesNavegacao");
+  const contador = document.getElementById("visorContadorPaginas");
+  const btnAnt = document.getElementById("btnVisorAnterior");
+  const btnProx = document.getElementById("btnVisorProxima");
+  const barraAbas = document.getElementById("visorBarraMiniaturasAbas");
+  const corpo = document.getElementById("visorCorpoFrame");
+
+  if (subtitulo) subtitulo.innerText = arq.nome;
+  if (contador) contador.innerText = `Página ${indice + 1} de ${total}`;
+
+  if (controles) {
+    controles.style.display = total > 1 ? "flex" : "none";
+  }
+  if (btnAnt) {
+    btnAnt.disabled = (indice === 0);
+    btnAnt.style.opacity = (indice === 0) ? "0.45" : "1";
+    btnAnt.style.cursor = (indice === 0) ? "not-allowed" : "pointer";
+  }
+  if (btnProx) {
+    btnProx.disabled = (indice === total - 1);
+    btnProx.style.opacity = (indice === total - 1) ? "0.45" : "1";
+    btnProx.style.cursor = (indice === total - 1) ? "not-allowed" : "pointer";
+  }
+
+  // Renderiza abas rápidas quando houver mais de 1 arquivo/página
+  if (barraAbas) {
+    if (total > 1) {
+      barraAbas.style.display = "flex";
+      barraAbas.innerHTML = VISOR_ARQUIVOS_ATUAIS.map((item, idx) => {
+        const ativo = (idx === indice);
+        const bg = ativo ? "#8A05BE" : "#ffffff";
+        const cor = ativo ? "#ffffff" : "#333333";
+        const borda = ativo ? "#8A05BE" : "#d2d2d7";
+        const icone = (item.mimeType || "").includes("pdf") ? "📑" : "🖼️";
+        return `<button type="button" onclick="renderizarPaginaVisorPainel(${idx})" style="background:${bg}; color:${cor}; border:1px solid ${borda}; border-radius:6px; padding:5px 12px; font-size:0.78rem; font-weight:700; cursor:pointer; white-space:nowrap;">${icone} Pág. ${idx + 1}</button>`;
+      }).join("");
+    } else {
+      barraAbas.style.display = "none";
+    }
+  }
+
+  // Renderiza o preview limpo (sem expor a pasta do Drive)
+  if (corpo) {
+    corpo.innerHTML = `<iframe src="${arq.previewUrl}" style="width: 100%; height: 100%; border: none; background: #2c2c2e;" allow="autoplay"></iframe>`;
+  }
+}
+
+function navegarPaginaVisorPainel(delta) {
+  renderizarPaginaVisorPainel(VISOR_INDICE_ATUAL + delta);
+}
+
+function fecharVisorComprovantesPainel() {
+  const modal = document.getElementById("modalVisorComprovantesPainel");
+  const corpo = document.getElementById("visorCorpoFrame");
+  if (modal) modal.style.display = "none";
+  if (corpo) corpo.innerHTML = "";
+  VISOR_ARQUIVOS_ATUAIS = [];
+}
 		
     </script>
 
@@ -4333,6 +4473,42 @@ function abrirDashboardKpiDetalhado(statusAlvoBruto) {
 
 <!-- Contêiner flutuante para os alertas do ecossistema -->
 <div id="toast-container"></div>
+
+<!-- 📄 MODAL VISUALIZADOR EMBUTIDO DE COMPROVANTES / PDFs (SEM EXPOR PASTA DO DRIVE) -->
+<div id="modalVisorComprovantesPainel" onclick="fecharVisorComprovantesPainel()" style="display: none; position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; background: rgba(0, 0, 0, 0.78); z-index: 9999999; justify-content: center; align-items: center; padding: 16px; backdrop-filter: blur(4px);">
+  <div onclick="event.stopPropagation()" style="background: #ffffff; width: 100%; max-width: 1050px; height: 90vh; border-radius: 16px; overflow: hidden; display: flex; flex-direction: column; box-shadow: 0 20px 50px rgba(0,0,0,0.4);">
+    
+    <!-- Cabeçalho Nu-Style -->
+    <div style="background: #8A05BE; color: #ffffff; padding: 14px 20px; display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;">
+      <div style="display: flex; align-items: center; gap: 10px;">
+        <span style="font-size: 1.2rem;">📄</span>
+        <div>
+          <h4 id="visorTituloRomaneio" style="margin: 0; font-size: 0.95rem; font-weight: 700;">Comprovantes — Romaneio</h4>
+          <span id="visorSubtituloArquivo" style="font-size: 0.75rem; opacity: 0.85;">Carregando arquivos...</span>
+        </div>
+      </div>
+
+      <!-- Barra de Navegação entre Páginas/Arquivos -->
+      <div id="visorControlesNavegacao" style="display: none; align-items: center; gap: 8px; background: rgba(255,255,255,0.15); padding: 5px 10px; border-radius: 10px;">
+        <button type="button" id="btnVisorAnterior" onclick="navegarPaginaVisorPainel(-1)" style="background: #ffffff; color: #8A05BE; border: none; border-radius: 6px; padding: 5px 12px; font-weight: 700; font-size: 0.78rem; cursor: pointer;">⬅️ Anterior</button>
+        <span id="visorContadorPaginas" style="font-size: 0.8rem; font-weight: 700; padding: 0 8px; white-space: nowrap;">Página 1 de 1</span>
+        <button type="button" id="btnVisorProxima" onclick="navegarPaginaVisorPainel(1)" style="background: #ffffff; color: #8A05BE; border: none; border-radius: 6px; padding: 5px 12px; font-weight: 700; font-size: 0.78rem; cursor: pointer;">Próxima ➡️</button>
+      </div>
+
+      <button type="button" onclick="fecharVisorComprovantesPainel()" style="background: rgba(255,255,255,0.2); border: 1px solid rgba(255,255,255,0.35); color: #ffffff; border-radius: 8px; padding: 6px 14px; font-weight: 700; font-size: 0.8rem; cursor: pointer;">✕ Fechar</button>
+    </div>
+
+    <!-- Barra de Abas Rápidas (PG 1, PG 2, PG 3...) -->
+    <div id="visorBarraMiniaturasAbas" style="display: none; background: #f4f4f7; border-bottom: 1px solid #e5e5ea; padding: 8px 16px; gap: 8px; overflow-x: auto; align-items: center;"></div>
+
+    <!-- Área Principal de Renderização (Iframe Isolado sem UI de Pasta) -->
+    <div id="visorCorpoFrame" style="flex: 1; background: #2c2c2e; position: relative; display: flex; justify-content: center; align-items: center;">
+      <p style="color: #ffffff; font-size: 0.9rem;">⏳ Carregando visualização...</p>
+    </div>
+  </div>
+</div>
+
+
 	
 </body>
 </html>
