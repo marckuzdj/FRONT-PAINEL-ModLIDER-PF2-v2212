@@ -2103,14 +2103,65 @@ function executarExtracaoRelatorioBase(event) {
     "&fDispatch=" + encodeURIComponent(selectedDispatch) +
     "&callback=" + callbackExtracaoName;
 
-  const scriptExtracaoTag = document.createElement("script");
-  scriptExtracaoTag.src = urlCompletaExtracao;
-  scriptExtracaoTag.async = true;
-  scriptExtracaoTag.onload = function() { 
-    if (scriptExtracaoTag.parentNode) document.body.removeChild(scriptExtracaoTag); 
-  };
-  document.body.appendChild(scriptExtracaoTag);
-}
+	let scriptExtracaoTag = document.createElement("script");
+	scriptExtracaoTag.src = urlCompletaExtracao;
+	scriptExtracaoTag.async = true;
+	
+	const restaurarBotaoBuscaDados = () => {
+	  if (btn) {
+	    btn.disabled = false;
+	    btn.innerHTML = 'Buscar Dados';
+	    btn.style.opacity = "1";
+	    btn.style.cursor = "pointer";
+	  }
+	};
+	
+	// 🛡️ TRAVA ANTI-LOOP INFINITO (35 segundos): Destrava o botão e avisa se a rede/Google oscilar
+	const timerTimeoutBusca = setTimeout(() => {
+	  if (window[callbackExtracaoName]) {
+	    delete window[callbackExtracaoName];
+	  }
+	  if (scriptExtracaoTag && scriptExtracaoTag.parentNode) {
+	    scriptExtracaoTag.parentNode.removeChild(scriptExtracaoTag);
+	  }
+	  restaurarBotaoBuscaDados();
+	  if (terminal) {
+	    terminal.value += `\n[⏱️ TIMEOUT] -> O servidor da regional demorou mais de 35s para responder. Tente refinar o período ou clicar novamente.`;
+	    terminal.scrollTop = terminal.scrollHeight;
+	  }
+	  alert("⏱️ Tempo limite de resposta atingido (35s).\n\nO botão foi destravado automaticamente. Caso esteja buscando um período muito longo, tente reduzir o intervalo de datas.");
+	}, 35000);
+	
+	// Intercepta o callback original para cancelar o cronômetro de timeout assim que chegar
+	const _callbackOriginalExtracao = window[callbackExtracaoName];
+	window[callbackExtracaoName] = function(resposta) {
+	  clearTimeout(timerTimeoutBusca);
+	  _callbackOriginalExtracao(resposta);
+	};
+	
+	scriptExtracaoTag.onload = function() {
+	  if (scriptExtracaoTag && scriptExtracaoTag.parentNode) {
+	    scriptExtracaoTag.parentNode.removeChild(scriptExtracaoTag);
+	  }
+	};
+	
+	scriptExtracaoTag.onerror = function() {
+	  clearTimeout(timerTimeoutBusca);
+	  if (window[callbackExtracaoName]) delete window[callbackExtracaoName];
+	  if (scriptExtracaoTag && scriptExtracaoTag.parentNode) {
+	    scriptExtracaoTag.parentNode.removeChild(scriptExtracaoTag);
+	  }
+	  restaurarBotaoBuscaDados();
+	  if (terminal) {
+	    terminal.value += `\n[❌ ERRO DE REDE] -> Falha de comunicação com o servidor da regional ${selectedUF}.`;
+	    terminal.scrollTop = terminal.scrollHeight;
+	  }
+	  alert("❌ Falha de comunicação com o servidor da regional. O botão foi liberado — tente novamente.");
+	};
+	
+	document.body.appendChild(scriptExtracaoTag);
+	}
+
 
 
 
